@@ -27,7 +27,7 @@ Coding agents get much better once they know **how you work**: which specialist 
 | 📜 **Global rules** | Concise answers, no code comments, commits as you (no co-author trailers), a strict database policy, and "prove it works" before saying done. |
 | 🛡️ **Database guard** | A hook that lets the agent use **local** test databases freely but stops it on anything remote until you approve. An optional fast decision model ([Jev](https://docs.typesafe.ai)) handles the judgement calls. |
 | 🗂️ **Long-term memory** | An Obsidian vault ("Claude Brain") with one living note per project, injected automatically when a session starts, in either tool. |
-| 🔌 **MCP servers, skills and plugins** | Context7, Playwright, Atlassian and GitHub MCP servers, Supabase skills and the official TypeSafe skill, configured for both tools. |
+| 🔌 **MCP servers, skills and plugins** | Context7, Playwright, Atlassian, GitHub and design MCP servers (shadcn, Magic UI, 21st), Supabase and frontend-design skills and the official TypeSafe skill, configured for both tools. |
 | ⚙️ **One `.env`** | Which tools, languages, models per tier, vault path and keys. Edit it, re-run the installer, and only what changed is applied. |
 
 ## Architecture
@@ -68,8 +68,8 @@ git clone https://github.com/<you>/My-AI-Agents-Architecture.git ~/my-ai-agents
 cd ~/my-ai-agents
 
 ./install.sh                                  # first run creates .env and your profile
-$EDITOR .env                                  # tools, languages, models, keys (all optional)
-$EDITOR ~/.config/my-ai-agents/profile.md     # tell the agents who you are
+${EDITOR:-nano} .env                          # tools, languages, models, keys (all optional)
+${EDITOR:-nano} ~/.config/my-ai-agents/profile.md  # tell the agents who you are
 ./install.sh                                  # apply
 ```
 
@@ -121,6 +121,7 @@ Pick the tools in `.env` with `TARGETS="claude codex"`, `"claude"` or `"codex"`.
 | `TYPESAFE_API_KEY` | — | Optional Jev key ([get one](https://console.typesafe.ai/keys)). Without it, the guard uses regex only |
 | `JEV_MODEL` | `jev-latest` | Jev model |
 | `GITHUB_PAT` | — | Token for the GitHub MCP server. If it changes, the installer swaps it in both tools |
+| `TWENTYFIRST_API_KEY` | — | Optional key for the 21st MCP server ([free key](https://21st.dev/mcp)). Without it, 21st is skipped |
 
 Tiers: **deep** is `architect`, `db-guardian`, `reviewer` and `debugger`; **balanced** is `frontend`, `backend`, `verifier` and `researcher`; **fast** is `scribe`.
 
@@ -230,6 +231,8 @@ Edit `core/`, run `./install.sh --offline`, restart the tool, and commit. Hooks 
 | Change models | `CLAUDE_MODEL_*` / `CODEX_MODEL_*` in `.env` |
 | Add a hook | Drop the script in `core/hooks/`, register it in `targets/claude/settings.base.json` and in `codex_hooks()` in `scripts/render.py` |
 | Add an MCP server | Add an `add_mcp` line (Claude Code) and an `add_codex_mcp` line (Codex) in `install.sh` |
+| Give an MCP server to one agent only | Add it to `CLAUDE_AGENT_MCP` in `scripts/render.py` and list it in the agent's `claude_mcp:` frontmatter |
+| Check the repo | `scripts/check.sh` (bash -n, shellcheck if installed, render tests); runs in CI on every push |
 | Add a config option | Add it to `.env.example` and read it in `install.sh`, `scripts/render.py` or a hook |
 | Change vault templates | `vault/` (only used when a new vault is created) |
 
@@ -240,8 +243,8 @@ Edit `core/`, run `./install.sh --offline`, restart the tool, and commit. Hooks 
 | Rendered (symlinks into `build/`) | `CLAUDE.md`, `agents/` | `AGENTS.md`, `agents/`, `hooks.json` |
 | Symlinks into `core/` | `hooks/`, `skills/commit` | `hooks/`, `~/.agents/skills/commit` |
 | Settings | `settings.json` merged: hooks, commit/PR attribution off, `model`, `language` | `config.toml`: `model` (if set), MCP servers, and the vault + agent memory as `writable_roots` |
-| MCP servers | `context7`, `playwright`, `atlassian`, `github` (user scope) | same, in `config.toml` |
-| Skills | `supabase`, `supabase-postgres-best-practices`, `find-skills` | same (shared in `~/.agents/skills`) |
+| MCP servers | `context7`, `playwright`, `atlassian`, `github` (user scope); `shadcn`, `magicui`, `21st` (if keyed) scoped to the `frontend` agent via `mcpServers` | all of them in `config.toml` (Codex agents can't scope MCP servers) |
+| Skills | `supabase`, `supabase-postgres-best-practices`, `find-skills`, `frontend-design` | same (shared in `~/.agents/skills`) |
 | TypeSafe | `typesafe@typesafe-ai` plugin | `typesafe-ai` skill |
 
 Shared by both: `~/.config/my-ai-agents/` (secrets and profile) and the vault (a new one from the skeleton; an existing vault is never touched).

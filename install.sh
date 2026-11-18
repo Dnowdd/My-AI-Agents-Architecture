@@ -117,7 +117,7 @@ if [ -f "$VAULT/Home.md" ]; then
   ok "$VAULT (existing vault, untouched)"
 else
   mkdir -p "$VAULT"/{Projects,Decisions,Sessions,Knowledge,Inbox}
-  cp -rn "$REPO/vault/." "$VAULT/"
+  cp -r --update=none "$REPO/vault/." "$VAULT/" 2>/dev/null || cp -rn "$REPO/vault/." "$VAULT/"
   ok "$VAULT (new vault created from the skeleton)"
 fi
 if [ -L "$HOME/claude-brain" ] || [ ! -e "$HOME/claude-brain" ]; then
@@ -319,6 +319,13 @@ PY
     add_mcp context7 --transport http https://mcp.context7.com/mcp
     add_mcp playwright -- npx @playwright/mcp@latest
     add_mcp atlassian --transport http https://mcp.atlassian.com/v2/mcp
+    for name in shadcn magicui 21st; do
+      if mcp_field "$name" >/dev/null; then
+        claude mcp remove --scope user "$name" >/dev/null 2>&1 && ok "$name moved from user scope to the frontend agent"
+      fi
+    done
+    ok "shadcn, magicui$( [ -n "${TWENTYFIRST_API_KEY:-}" ] && echo ", 21st") (scoped to the frontend agent)"
+    [ -n "${TWENTYFIRST_API_KEY:-}" ] || warn "21st (optional): set TWENTYFIRST_API_KEY in .env (free key at https://21st.dev/mcp)"
     if [ -n "${GITHUB_PAT:-}" ]; then
       current="$(mcp_field github Authorization 2>/dev/null || true)"
       if [ "$current" = "Bearer $GITHUB_PAT" ]; then
@@ -346,6 +353,17 @@ PY
     add_codex_mcp context7  'url = "https://mcp.context7.com/mcp"'
     add_codex_mcp playwright $'command = "npx"\nargs = ["@playwright/mcp@latest"]'
     add_codex_mcp atlassian 'url = "https://mcp.atlassian.com/v2/mcp"'
+    add_codex_mcp shadcn $'command = "npx"\nargs = ["-y", "shadcn@latest", "mcp"]'
+    add_codex_mcp magicui $'command = "npx"\nargs = ["-y", "@magicuidesign/mcp@latest"]'
+    if [ -n "${TWENTYFIRST_API_KEY:-}" ]; then
+      state=$(codex_config put mcp_servers.21st \
+        $'url = "https://21st.dev/api/mcp"\nhttp_headers = { "x-api-key" = "'"$TWENTYFIRST_API_KEY"$'" }')
+      [ "$state" = changed ] && ok "21st (key updated from .env)" || ok "21st (already configured)"
+    elif codex_config has mcp_servers.21st; then
+      ok "21st (already configured; TWENTYFIRST_API_KEY is empty in .env, kept the current key)"
+    else
+      warn "21st (optional): set TWENTYFIRST_API_KEY in .env (free key at https://21st.dev/mcp)"
+    fi
     if [ -n "${GITHUB_PAT:-}" ]; then
       state=$(codex_config put mcp_servers.github \
         $'url = "https://api.githubcopilot.com/mcp"\nhttp_headers = { Authorization = "Bearer '"$GITHUB_PAT"$'" }')
@@ -372,6 +390,7 @@ PY
   }
   install_skills supabase supabase/agent-skills -s supabase -s supabase-postgres-best-practices
   install_skills find-skills vercel-labs/skills -s find-skills
+  install_skills frontend-design anthropics/skills -s frontend-design
 
   step "Official Jev skill (TypeSafe)"
   if [ "$HAS_CLAUDE" = 1 ]; then

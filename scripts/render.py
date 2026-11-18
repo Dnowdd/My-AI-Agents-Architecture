@@ -6,7 +6,7 @@
 
 Settings come from the environment (install.sh exports .env first):
 RESPONSE_LANGUAGE, UI_LANGUAGE, CODE_LANGUAGE, PROFILE_FILE, VAULT_DIR, AGENT_MEMORY_DIR, DB_GUARD,
-{CLAUDE,CODEX}_MODEL_{DEEP,BALANCED,FAST}, CODEX_HOME.
+{CLAUDE,CODEX}_MODEL_{DEEP,BALANCED,FAST}, CODEX_HOME, TWENTYFIRST_API_KEY.
 """
 import json
 import os
@@ -23,6 +23,13 @@ TIER_DEFAULTS = {
     "codex": {"deep": "gpt-6-astra", "balanced": "gpt-6.1-sol", "fast": "gpt-6-luna"},
 }
 CODEX_EFFORT = {"max": "xhigh"}
+
+CLAUDE_AGENT_MCP = {
+    "shadcn": lambda: {"type": "stdio", "command": "npx", "args": ["-y", "shadcn@latest", "mcp"]},
+    "magicui": lambda: {"type": "stdio", "command": "npx", "args": ["-y", "@magicuidesign/mcp@latest"]},
+    "21st": lambda: env("TWENTYFIRST_API_KEY") and {
+        "type": "http", "url": "https://21st.dev/api/mcp", "headers": {"x-api-key": env("TWENTYFIRST_API_KEY")}},
+}
 
 TARGETS = {
     "claude": {
@@ -116,6 +123,14 @@ def claude_agent(meta, body):
         lines.append("background: true")
     if meta.get("color"):
         lines.append(f"color: {meta['color']}")
+    servers = []
+    for name in (n.strip() for n in meta.get("claude_mcp", "").split(",") if n.strip()):
+        if name not in CLAUDE_AGENT_MCP:
+            sys.exit(f"agent {meta['name']}: unknown MCP server '{name}'")
+        if config := CLAUDE_AGENT_MCP[name]():
+            servers.append(f"  - {name}: {json.dumps(config)}")
+    if servers:
+        lines += ["mcpServers:", *servers]
     return "---\n" + "\n".join(lines) + "\n---\n\n" + body
 
 
@@ -188,7 +203,10 @@ def main():
     for src in sorted((CORE / "agents").glob("*.md")):
         meta, body = parse_agent(src)
         if target == "claude":
-            (agents_dir / f"{meta['name']}.md").write_text(claude_agent(meta, body))
+            dest = agents_dir / f"{meta['name']}.md"
+            dest.write_text(claude_agent(meta, body))
+            if "x-api-key" in dest.read_text():
+                dest.chmod(0o600)
         else:
             (agents_dir / f"{meta['name']}.toml").write_text(codex_agent(meta, body))
     if target == "codex":
