@@ -61,7 +61,7 @@ flowchart LR
 
 ## Quick start
 
-**Requirements:** `git`, `python3` (3.8+), `node`/`npx`, and at least one of [Claude Code](https://docs.claude.com/en/docs/claude-code) or [Codex](https://developers.openai.com/codex). [Obsidian](https://obsidian.md) is optional but recommended.
+**Requirements:** `git`, `python3` (3.8+), `node`/`npx`, Linux, macOS, WSL or [Windows via Git Bash](#windows-native), and at least one of [Claude Code](https://docs.claude.com/en/docs/claude-code) or [Codex](https://developers.openai.com/codex). [Obsidian](https://obsidian.md) is optional but recommended.
 
 ```bash
 git clone https://github.com/<you>/My-AI-Agents-Architecture.git ~/my-ai-agents
@@ -81,6 +81,23 @@ Then:
 
 > [!TIP]
 > The installer is **idempotent**. Re-running it applies only what changed, such as a new language, a rotated GitHub token or a new agent. When new options are added to `.env.example`, they are appended to your `.env` automatically. `./install.sh --offline` skips MCP servers, skills and plugins and is enough after editing `core/`.
+
+### Windows (native)
+
+Run the same installer from **Git Bash** (it ships with [Git for Windows](https://git-scm.com/download/win), which Claude Code on Windows needs anyway). Python 3.8+ is required; Node.js is optional, but without it the npx-based MCP servers (Playwright, shadcn, Magic UI) and the third-party skills are skipped.
+
+```bash
+./install.sh
+```
+
+What changes on Windows:
+- Files are **copied** instead of symlinked, so re-run the installer after editing `core/` or `.env`. Anything already there that the installer did not create is moved to a backup folder first.
+- Generated files go to `~/.config/my-ai-agents/build`, so a WSL install of the same clone keeps its own `build/`.
+- Hooks run through explicit interpreters (Git Bash's `bash.exe`, `python.exe -X utf8`) with Windows paths, and npx MCP servers are launched with `cmd /c npx`.
+- The vault defaults to `C:\Claude Brain` (the same one a WSL install uses), and `~/claude-brain` is a directory junction to it.
+- The `claude` and `codex` CLIs are taken from `PATH` or, failing that, from the VS Code extensions.
+
+The clone can live inside WSL: from Git Bash, `cd //wsl.localhost/<distro>/path/to/repo && ./install.sh` sets up the Windows side from the same `.env`.
 
 ## Claude Code vs. Codex
 

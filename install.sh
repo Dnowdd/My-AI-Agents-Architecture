@@ -5,6 +5,9 @@
 #
 #   ./install.sh            install / update everything
 #   ./install.sh --offline  skip MCP servers, skills and plugins (local files and .env only)
+#
+# On Windows, run it from Git Bash. Files are copied instead of symlinked, so run it again after
+# changing core/ or .env.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,10 +27,34 @@ step() { printf '\n\033[1;36m▸ %s\033[0m\n' "$*"; }
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
 
+IS_WINDOWS=0
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) IS_WINDOWS=1 ;; esac
+export PYTHONUTF8=1
+# Native Windows tools don't understand Git Bash paths (/c/Users/...); this gives C:/Users/....
+winpath() { if [ "$IS_WINDOWS" = 1 ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+[ "$IS_WINDOWS" = 1 ] && BUILD="$CONFIG_DIR/build"
+
 # Points $2 at $1. Anything already there that is not a symlink is moved to $3 (a backup folder).
+# On Windows $2 becomes a copy of $1; copies made by an earlier run are tracked in $MANAGED.
+MANAGED="$CONFIG_DIR/managed-copies.txt"
 link() {
   local src="$1" dst="$2" backup="$3"
   mkdir -p "$(dirname "$dst")"
+  if [ "$IS_WINDOWS" = 1 ]; then
+    if [ -e "$dst" ] && ! grep -qxF "$dst" "$MANAGED" 2>/dev/null; then
+      mkdir -p "$backup"
+      mv "$dst" "$backup/"
+      warn "previous $(basename "$dst") moved to $backup"
+    fi
+    if [ -e "$dst" ] && diff -rq -x __pycache__ "$src" "$dst" >/dev/null 2>&1; then ok "$dst (ok)"; return; fi
+    rm -rf "$dst"
+    cp -r "$src" "$dst"
+    rm -rf "$dst/__pycache__"
+    mkdir -p "$(dirname "$MANAGED")"
+    grep -qxF "$dst" "$MANAGED" 2>/dev/null || echo "$dst" >> "$MANAGED"
+    ok "$dst (copied)"
+    return
+  fi
   if [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then ok "$dst (ok)"; return; fi
   if [ -L "$dst" ]; then
     rm "$dst"
@@ -49,9 +76,28 @@ write_if_changed() {
 }
 
 step "Requirements"
-for bin in git python3 node npx; do
-  command -v "$bin" >/dev/null && ok "$bin" || { warn "missing $bin — install it and run again"; exit 1; }
+command -v git >/dev/null && ok git || { warn "missing git — install it and run again"; exit 1; }
+PYTHON=""
+for candidate in python3 python py; do
+  if command -v "$candidate" >/dev/null && "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; then
+    PYTHON="$candidate"; break
+  fi
 done
+[ -n "$PYTHON" ] && ok "python ($PYTHON)" || { warn "missing Python 3.8+ — install it and run again"; exit 1; }
+if [ "$PYTHON" != python3 ]; then
+  python3() { command "$PYTHON" "$@"; }
+fi
+HAS_NODE=0
+if command -v node >/dev/null && command -v npx >/dev/null; then HAS_NODE=1; ok "node, npx"
+else warn "Node.js not found — MCP servers and skills that run through npx will be skipped (install Node.js LTS and run again)"
+fi
+export HAS_NODE IS_WINDOWS
+if [ "$IS_WINDOWS" = 1 ]; then
+  HOOK_BASH="$(cygpath -m "$(command -v bash)")"
+  HOOK_PYTHON="$(cygpath -m "$(command -v "$PYTHON")")"
+  export HOOK_BASH HOOK_PYTHON
+  ok "Windows (Git Bash): hooks run with $HOOK_BASH and $HOOK_PYTHON"
+fi
 
 step "Configuration (.env)"
 if [ ! -f "$ENV_FILE" ]; then
@@ -108,6 +154,9 @@ fi
 step "Obsidian vault \"Claude Brain\""
 if [ -n "${CLAUDE_BRAIN_DIR:-}" ]; then
   VAULT="${CLAUDE_BRAIN_DIR/#\~/$HOME}"
+  [[ "$IS_WINDOWS" = 1 && "$VAULT" =~ ^/mnt/([a-z])/(.*)$ ]] && VAULT="/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+elif [ "$IS_WINDOWS" = 1 ]; then
+  VAULT="/c/Claude Brain"
 elif grep -qi microsoft /proc/version 2>/dev/null; then
   VAULT="/mnt/c/Claude Brain"
 else
@@ -120,7 +169,9 @@ else
   cp -r --update=none "$REPO/vault/." "$VAULT/" 2>/dev/null || cp -rn "$REPO/vault/." "$VAULT/"
   ok "$VAULT (new vault created from the skeleton)"
 fi
-if [ -L "$HOME/claude-brain" ] || [ ! -e "$HOME/claude-brain" ]; then
+if [ "$IS_WINDOWS" = 1 ]; then
+  [ -e "$HOME/claude-brain" ] || (cd "$HOME" && MSYS_NO_PATHCONV=1 cmd.exe /c mklink /J "$(cygpath -w "$HOME/claude-brain")" "$(cygpath -w "$VAULT")" >/dev/null)
+elif [ -L "$HOME/claude-brain" ] || [ ! -e "$HOME/claude-brain" ]; then
   ln -sfn "$VAULT" "$HOME/claude-brain"
 fi
 [ -d "$VAULT/${VAULT_PROJECTS_DIR:-Projects}" ] \
@@ -133,8 +184,8 @@ mkdir -p "$AGENT_MEMORY"
 chmod +x "$REPO"/core/hooks/* "$REPO/scripts/render.py"
 for target in claude codex; do
   has_target "$target" || continue
-  PROFILE_FILE="$PROFILE" VAULT_DIR="$VAULT" AGENT_MEMORY_DIR="$AGENT_MEMORY" CODEX_HOME="$CODEX_HOME" \
-    "$REPO/scripts/render.py" "$target" "$BUILD/$target"
+  PROFILE_FILE="$(winpath "$PROFILE")" VAULT_DIR="$(winpath "$VAULT")" AGENT_MEMORY_DIR="$(winpath "$AGENT_MEMORY")" \
+    CODEX_HOME="$(winpath "$CODEX_HOME")" python3 "$REPO/scripts/render.py" "$target" "$BUILD/$target"
   ok "build/$target"
 done
 
@@ -149,7 +200,7 @@ if has_target claude; then
     rm "$CLAUDE_HOME/preferences.md"
     ok "removed the old preferences.md (now part of CLAUDE.md)"
   fi
-  state=$(CLAUDE_MODEL="$CLAUDE_MODEL" python3 - "$REPO/targets/claude/settings.base.json" "$CLAUDE_HOME/settings.json" <<'PY'
+  state=$(CLAUDE_MODEL="$CLAUDE_MODEL" CLAUDE_HOOKS_DIR="$(winpath "$CLAUDE_HOME/hooks")" python3 - "$REPO/targets/claude/settings.base.json" "$CLAUDE_HOME/settings.json" <<'PY'
 import json, os, pathlib, sys
 base = json.load(open(sys.argv[1]))
 path = pathlib.Path(sys.argv[2])
@@ -170,6 +221,15 @@ def merge(dst, src):
             merge(dst[k], v)
         else:
             dst[k] = v
+
+bash, py, hooks_dir = (os.environ.get(k) for k in ("HOOK_BASH", "HOOK_PYTHON", "CLAUDE_HOOKS_DIR"))
+if bash and py:
+    for entries in base["hooks"].values():
+        for entry in entries:
+            for h in entry["hooks"]:
+                name = h["command"].rsplit("/", 1)[1]
+                runner = f'"{bash}"' if name.endswith(".sh") else f'"{py}" -X utf8'
+                h["command"] = f'{runner} "{hooks_dir}/{name}"'
 
 merge(cur, base)
 
@@ -267,7 +327,22 @@ print("changed")
 PY
 }
 
-CODEX_BIN="$(command -v codex 2>/dev/null || ls -d "$HOME"/.vscode-server/extensions/openai.chatgpt-*/bin/*/codex 2>/dev/null | sort -V | tail -1 || true)"
+# CLIs on PATH, else the ones bundled with the VS Code extensions (WSL/remote or local).
+find_cli() {
+  command -v "$1" 2>/dev/null && return
+  local pattern
+  for pattern in "${@:2}"; do
+    ls -d $pattern 2>/dev/null
+  done | sort -V | tail -1
+}
+CLAUDE_BIN="$(find_cli claude "$HOME/.vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude" \
+  "$HOME/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude.exe" || true)"
+CODEX_BIN="$(find_cli codex "$HOME/.vscode-server/extensions/openai.chatgpt-*/bin/*/codex" \
+  "$HOME/.vscode/extensions/openai.chatgpt-*/bin/*/codex.exe" || true)"
+claude() { MSYS_NO_PATHCONV=1 "$CLAUDE_BIN" "$@"; }
+# npx-based stdio MCP servers: native Windows needs the cmd /c wrapper to launch npx.cmd.
+if [ "$IS_WINDOWS" = 1 ]; then NPX=(cmd /c npx); NPX_TOML='command = "cmd"\nargs = ["/c", "npx", '
+else NPX=(npx); NPX_TOML='command = "npx"\nargs = ['; fi
 if has_target codex; then
   step "Codex (~/.codex)"
   backup="$CODEX_HOME/backups/my-ai-agents-$STAMP"
@@ -279,7 +354,7 @@ if has_target codex; then
   if [ -n "${CODEX_MODEL:-}" ]; then
     ok "config.toml model = $CODEX_MODEL ($(codex_config set-key model "\"$CODEX_MODEL\""))"
   fi
-  state=$(codex_config add-roots "$VAULT" "$AGENT_MEMORY")
+  state=$(codex_config add-roots "$(winpath "$VAULT")" "$(winpath "$AGENT_MEMORY")")
   [ "$state" = manual ] && warn "add \"$VAULT\" and \"$AGENT_MEMORY\" to [sandbox_workspace_write] writable_roots in config.toml by hand" \
     || ok "config.toml writable_roots: vault + shared agent memory ($state)"
   warn "Codex asks you to trust hooks: run /hooks inside Codex once (and again after hooks.json changes)"
@@ -292,7 +367,7 @@ if [ "$OFFLINE" = 1 ]; then
 else
   HAS_CLAUDE=0
   if has_target claude; then
-    command -v claude >/dev/null && HAS_CLAUDE=1 \
+    [ -n "$CLAUDE_BIN" ] && HAS_CLAUDE=1 \
       || warn "Claude Code not found (npm i -g @anthropic-ai/claude-code). Its MCP servers and plugins will be skipped."
   fi
 
@@ -317,14 +392,18 @@ PY
       else claude mcp add --scope user "$name" "$@" >/dev/null && ok "$name"; fi
     }
     add_mcp context7 --transport http https://mcp.context7.com/mcp
-    add_mcp playwright -- npx @playwright/mcp@latest
+    if [ "$HAS_NODE" = 1 ]; then add_mcp playwright -- "${NPX[@]}" @playwright/mcp@latest
+    else warn "playwright skipped (needs Node.js)"; fi
     add_mcp atlassian --transport http https://mcp.atlassian.com/v2/mcp
     for name in shadcn magicui 21st; do
       if mcp_field "$name" >/dev/null; then
         claude mcp remove --scope user "$name" >/dev/null 2>&1 && ok "$name moved from user scope to the frontend agent"
       fi
     done
-    ok "shadcn, magicui$( [ -n "${TWENTYFIRST_API_KEY:-}" ] && echo ", 21st") (scoped to the frontend agent)"
+    scoped=()
+    [ "$HAS_NODE" = 1 ] && scoped+=(shadcn magicui) || warn "shadcn, magicui skipped (need Node.js)"
+    [ -n "${TWENTYFIRST_API_KEY:-}" ] && scoped+=(21st)
+    [ ${#scoped[@]} -gt 0 ] && ok "${scoped[*]} (scoped to the frontend agent)"
     [ -n "${TWENTYFIRST_API_KEY:-}" ] || warn "21st (optional): set TWENTYFIRST_API_KEY in .env (free key at https://21st.dev/mcp)"
     if [ -n "${GITHUB_PAT:-}" ]; then
       current="$(mcp_field github Authorization 2>/dev/null || true)"
@@ -351,10 +430,14 @@ PY
       else codex_config put "mcp_servers.$name" "$body" >/dev/null && ok "$name"; fi
     }
     add_codex_mcp context7  'url = "https://mcp.context7.com/mcp"'
-    add_codex_mcp playwright $'command = "npx"\nargs = ["@playwright/mcp@latest"]'
     add_codex_mcp atlassian 'url = "https://mcp.atlassian.com/v2/mcp"'
-    add_codex_mcp shadcn $'command = "npx"\nargs = ["-y", "shadcn@latest", "mcp"]'
-    add_codex_mcp magicui $'command = "npx"\nargs = ["-y", "@magicuidesign/mcp@latest"]'
+    if [ "$HAS_NODE" = 1 ]; then
+      add_codex_mcp playwright "$(printf "$NPX_TOML"'"@playwright/mcp@latest"]')"
+      add_codex_mcp shadcn "$(printf "$NPX_TOML"'"-y", "shadcn@latest", "mcp"]')"
+      add_codex_mcp magicui "$(printf "$NPX_TOML"'"-y", "@magicuidesign/mcp@latest"]')"
+    else
+      warn "playwright, shadcn, magicui skipped (need Node.js)"
+    fi
     if [ -n "${TWENTYFIRST_API_KEY:-}" ]; then
       state=$(codex_config put mcp_servers.21st \
         $'url = "https://21st.dev/api/mcp"\nhttp_headers = { "x-api-key" = "'"$TWENTYFIRST_API_KEY"$'" }')
@@ -377,6 +460,7 @@ PY
   fi
 
   step "Third-party skills"
+  if [ "$HAS_NODE" = 0 ]; then warn "skipped (needs Node.js)"; else
   skill_agents=()
   has_target claude && skill_agents+=(-a claude-code)
   has_target codex && skill_agents+=(-a codex)
@@ -391,6 +475,7 @@ PY
   install_skills supabase supabase/agent-skills -s supabase -s supabase-postgres-best-practices
   install_skills find-skills vercel-labs/skills -s find-skills
   install_skills frontend-design anthropics/skills -s frontend-design
+  fi
 
   step "Official Jev skill (TypeSafe)"
   if [ "$HAS_CLAUDE" = 1 ]; then
@@ -401,8 +486,9 @@ PY
     fi
   fi
   if has_target codex; then
-    [ -e "$HOME/.agents/skills/typesafe-ai" ] && ok "codex: typesafe-ai (already installed)" \
-      || npx -y skills add typesafe-ai/skills -g -a codex -s typesafe-ai -y
+    if [ -e "$HOME/.agents/skills/typesafe-ai" ]; then ok "codex: typesafe-ai (already installed)"
+    elif [ "$HAS_NODE" = 1 ]; then npx -y skills add typesafe-ai/skills -g -a codex -s typesafe-ai -y
+    else warn "codex: typesafe-ai skipped (needs Node.js)"; fi
   fi
 fi
 

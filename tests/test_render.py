@@ -88,6 +88,12 @@ class Claude(unittest.TestCase):
         self.assertIn('"x-api-key": "k-123"', dest.read_text())
         self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
 
+    def test_windows_agent_mcp_uses_cmd_wrapper(self):
+        front = (render("claude", IS_WINDOWS="1", TWENTYFIRST_API_KEY="") / "agents" / "frontend.md").read_text()
+        self.assertIn('"command": "cmd", "args": ["/c", "npx", "-y", "shadcn@latest", "mcp"]', front)
+        no_node = (render("claude", HAS_NODE="0", TWENTYFIRST_API_KEY="") / "agents" / "frontend.md").read_text()
+        self.assertNotIn("mcpServers", no_node.split("---\n", 2)[1])
+
     def test_empty_tier_model_inherits(self):
         out = render("claude", CLAUDE_MODEL_FAST="")
         text = next((out / "agents").glob("scribe.md")).read_text()
@@ -124,6 +130,14 @@ class Codex(unittest.TestCase):
         self.assertIn("PreToolUse", hooks)
         off = json.loads((render("codex", DB_GUARD="off") / "hooks.json").read_text())["hooks"]
         self.assertNotIn("PreToolUse", off)
+
+    def test_windows_hooks_use_explicit_interpreters(self):
+        out = render("codex", CODEX_HOME="C:/Users/u/.codex", HOOK_BASH="C:/Git/bin/bash.exe", HOOK_PYTHON="C:/Py/python.exe")
+        hooks = json.loads((out / "hooks.json").read_text())["hooks"]
+        self.assertEqual(hooks["SessionStart"][0]["hooks"][0]["command"],
+                         '"C:/Git/bin/bash.exe" "C:/Users/u/.codex/hooks/vault-context.sh"')
+        self.assertEqual(hooks["PreToolUse"][0]["hooks"][0]["command"],
+                         '"C:/Py/python.exe" -X utf8 "C:/Users/u/.codex/hooks/db-guard.py" --codex')
 
 
 if __name__ == "__main__":

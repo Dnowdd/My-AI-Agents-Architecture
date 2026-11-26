@@ -6,7 +6,8 @@
 
 Settings come from the environment (install.sh exports .env first):
 RESPONSE_LANGUAGE, UI_LANGUAGE, CODE_LANGUAGE, PROFILE_FILE, VAULT_DIR, AGENT_MEMORY_DIR, DB_GUARD,
-{CLAUDE,CODEX}_MODEL_{DEEP,BALANCED,FAST}, CODEX_HOME, TWENTYFIRST_API_KEY.
+{CLAUDE,CODEX}_MODEL_{DEEP,BALANCED,FAST}, CODEX_HOME, TWENTYFIRST_API_KEY,
+IS_WINDOWS, HAS_NODE, HOOK_BASH, HOOK_PYTHON (Windows: hooks run through explicit interpreters).
 """
 import json
 import os
@@ -24,9 +25,28 @@ TIER_DEFAULTS = {
 }
 CODEX_EFFORT = {"max": "xhigh"}
 
+def npx_server(*args):
+    if env("HAS_NODE", "1") == "0":
+        return None
+    if env("IS_WINDOWS") == "1":
+        return {"type": "stdio", "command": "cmd", "args": ["/c", "npx", *args]}
+    return {"type": "stdio", "command": "npx", "args": list(args)}
+
+
+def hook_command(path, *args):
+    bash, python = env("HOOK_BASH"), env("HOOK_PYTHON")
+    if bash and path.endswith(".sh"):
+        cmd = f'"{bash}" "{path}"'
+    elif python and path.endswith(".py"):
+        cmd = f'"{python}" -X utf8 "{path}"'
+    else:
+        cmd = path
+    return " ".join([cmd, *args])
+
+
 CLAUDE_AGENT_MCP = {
-    "shadcn": lambda: {"type": "stdio", "command": "npx", "args": ["-y", "shadcn@latest", "mcp"]},
-    "magicui": lambda: {"type": "stdio", "command": "npx", "args": ["-y", "@magicuidesign/mcp@latest"]},
+    "shadcn": lambda: npx_server("-y", "shadcn@latest", "mcp"),
+    "magicui": lambda: npx_server("-y", "@magicuidesign/mcp@latest"),
     "21st": lambda: env("TWENTYFIRST_API_KEY") and {
         "type": "http", "url": "https://21st.dev/api/mcp", "headers": {"x-api-key": env("TWENTYFIRST_API_KEY")}},
 }
@@ -49,6 +69,11 @@ TARGETS = {
         "SCRIBE_MODE": "",
     },
 }
+
+
+def write(path, text):
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
 
 
 def env(name, default=""):
@@ -180,10 +205,10 @@ def codex_hooks():
     home = env("CODEX_HOME", str(pathlib.Path.home() / ".codex"))
     hooks = {
         "SessionStart": [{"hooks": [
-            {"type": "command", "command": f"{home}/hooks/vault-context.sh", "timeout": 10},
+            {"type": "command", "command": hook_command(f"{home}/hooks/vault-context.sh"), "timeout": 10},
         ]}],
         "PreToolUse": [{"matcher": "^Bash$", "hooks": [
-            {"type": "command", "command": f"{home}/hooks/db-guard.py --codex", "timeout": 8,
+            {"type": "command", "command": hook_command(f"{home}/hooks/db-guard.py", "--codex"), "timeout": 8,
              "statusMessage": "Checking database command"},
         ]}],
     }
@@ -199,18 +224,18 @@ def main():
     agents_dir = out / "agents"
     shutil.rmtree(agents_dir, ignore_errors=True)
     agents_dir.mkdir(parents=True)
-    (out / TARGETS[target]["INSTRUCTIONS_FILE"]).write_text(render_rules(target))
+    write(out / TARGETS[target]["INSTRUCTIONS_FILE"], render_rules(target))
     for src in sorted((CORE / "agents").glob("*.md")):
         meta, body = parse_agent(src)
         if target == "claude":
             dest = agents_dir / f"{meta['name']}.md"
-            dest.write_text(claude_agent(meta, body))
+            write(dest, claude_agent(meta, body))
             if "x-api-key" in dest.read_text():
                 dest.chmod(0o600)
         else:
-            (agents_dir / f"{meta['name']}.toml").write_text(codex_agent(meta, body))
+            write(agents_dir / f"{meta['name']}.toml", codex_agent(meta, body))
     if target == "codex":
-        (out / "hooks.json").write_text(codex_hooks())
+        write(out / "hooks.json", codex_hooks())
 
 
 if __name__ == "__main__":
