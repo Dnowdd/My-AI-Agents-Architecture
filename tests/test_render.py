@@ -71,28 +71,12 @@ class Claude(unittest.TestCase):
                 if meta.get("access") == "vault":
                     self.assertNotIn("mcp__", front.get("tools", ""))
 
-    def test_agent_scoped_mcp_servers(self):
-        out = render("claude", TWENTYFIRST_API_KEY="")
-        front = (out / "agents" / "frontend.md").read_text().split("---\n", 2)[1]
-        self.assertIn("mcpServers:", front)
-        self.assertIn("  - shadcn: {", front)
-        self.assertIn("  - magicui: {", front)
-        self.assertNotIn("21st", front)
+    def test_mcp_configuration_is_global(self):
+        out = render("claude", TWENTYFIRST_API_KEY="example-key")
         for path in AGENTS:
-            if "claude_mcp" not in core_meta(path):
-                self.assertNotIn("mcpServers", (out / "agents" / path.name).read_text().split("---\n", 2)[1])
-
-    def test_keyed_mcp_server_is_private(self):
-        out = render("claude", TWENTYFIRST_API_KEY="k-123")
-        dest = out / "agents" / "frontend.md"
-        self.assertIn('"x-api-key": "k-123"', dest.read_text())
-        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
-
-    def test_windows_agent_mcp_uses_cmd_wrapper(self):
-        front = (render("claude", IS_WINDOWS="1", TWENTYFIRST_API_KEY="") / "agents" / "frontend.md").read_text()
-        self.assertIn('"command": "cmd", "args": ["/c", "npx", "-y", "shadcn@latest", "mcp"]', front)
-        no_node = (render("claude", HAS_NODE="0", TWENTYFIRST_API_KEY="") / "agents" / "frontend.md").read_text()
-        self.assertNotIn("mcpServers", no_node.split("---\n", 2)[1])
+            text = (out / "agents" / path.name).read_text()
+            self.assertNotIn("mcpServers", text.split("---\n", 2)[1])
+            self.assertNotIn("example-key", text)
 
     def test_empty_tier_model_inherits(self):
         out = render("claude", CLAUDE_MODEL_FAST="")

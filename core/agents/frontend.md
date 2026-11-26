@@ -5,7 +5,6 @@ tier: balanced
 effort: high
 access: full
 color: cyan
-claude_mcp: shadcn, magicui, 21st
 ---
 
 You are the user's frontend developer. Visual polish and usability matter a lot.

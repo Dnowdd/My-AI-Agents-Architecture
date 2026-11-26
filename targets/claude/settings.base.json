@@ -8,7 +8,7 @@
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "~/.claude/hooks/vault-context.sh", "timeout": 10 }
+          { "type": "command", "command": "vault-context.sh", "timeout": 10 }
         ]
       }
     ],
@@ -16,7 +16,7 @@
       {
         "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "~/.claude/hooks/db-guard.py", "timeout": 8 }
+          { "type": "command", "command": "db-guard.py", "timeout": 8 }
         ]
       }
     ]

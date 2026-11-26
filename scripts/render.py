@@ -6,14 +6,13 @@
 
 Settings come from the environment (install.sh exports .env first):
 RESPONSE_LANGUAGE, UI_LANGUAGE, CODE_LANGUAGE, PROFILE_FILE, VAULT_DIR, AGENT_MEMORY_DIR, DB_GUARD,
-{CLAUDE,CODEX}_MODEL_{DEEP,BALANCED,FAST}, CODEX_HOME, TWENTYFIRST_API_KEY,
-IS_WINDOWS, HAS_NODE, HOOK_BASH, HOOK_PYTHON (Windows: hooks run through explicit interpreters).
+{CLAUDE,CODEX}_MODEL_{DEEP,BALANCED,FAST}, CODEX_HOME, HOOK_BASH, HOOK_PYTHON.
 """
 import json
 import os
 import pathlib
 import re
-import shutil
+import shlex
 import sys
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -25,14 +24,6 @@ TIER_DEFAULTS = {
 }
 CODEX_EFFORT = {"max": "xhigh"}
 
-def npx_server(*args):
-    if env("HAS_NODE", "1") == "0":
-        return None
-    if env("IS_WINDOWS") == "1":
-        return {"type": "stdio", "command": "cmd", "args": ["/c", "npx", *args]}
-    return {"type": "stdio", "command": "npx", "args": list(args)}
-
-
 def hook_command(path, *args):
     bash, python = env("HOOK_BASH"), env("HOOK_PYTHON")
     if bash and path.endswith(".sh"):
@@ -40,16 +31,9 @@ def hook_command(path, *args):
     elif python and path.endswith(".py"):
         cmd = f'"{python}" -X utf8 "{path}"'
     else:
-        cmd = path
+        cmd = shlex.quote(path)
     return " ".join([cmd, *args])
 
-
-CLAUDE_AGENT_MCP = {
-    "shadcn": lambda: npx_server("-y", "shadcn@latest", "mcp"),
-    "magicui": lambda: npx_server("-y", "@magicuidesign/mcp@latest"),
-    "21st": lambda: env("TWENTYFIRST_API_KEY") and {
-        "type": "http", "url": "https://21st.dev/api/mcp", "headers": {"x-api-key": env("TWENTYFIRST_API_KEY")}},
-}
 
 TARGETS = {
     "claude": {
@@ -72,6 +56,8 @@ TARGETS = {
 
 
 def write(path, text):
+    if path.is_file() and path.read_text(encoding="utf-8") == text:
+        return
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
 
@@ -148,14 +134,6 @@ def claude_agent(meta, body):
         lines.append("background: true")
     if meta.get("color"):
         lines.append(f"color: {meta['color']}")
-    servers = []
-    for name in (n.strip() for n in meta.get("claude_mcp", "").split(",") if n.strip()):
-        if name not in CLAUDE_AGENT_MCP:
-            sys.exit(f"agent {meta['name']}: unknown MCP server '{name}'")
-        if config := CLAUDE_AGENT_MCP[name]():
-            servers.append(f"  - {name}: {json.dumps(config)}")
-    if servers:
-        lines += ["mcpServers:", *servers]
     return "---\n" + "\n".join(lines) + "\n---\n\n" + body
 
 
@@ -222,16 +200,12 @@ def main():
         sys.exit(__doc__)
     target, out = sys.argv[1], pathlib.Path(sys.argv[2])
     agents_dir = out / "agents"
-    shutil.rmtree(agents_dir, ignore_errors=True)
-    agents_dir.mkdir(parents=True)
+    agents_dir.mkdir(parents=True, exist_ok=True)
     write(out / TARGETS[target]["INSTRUCTIONS_FILE"], render_rules(target))
     for src in sorted((CORE / "agents").glob("*.md")):
         meta, body = parse_agent(src)
         if target == "claude":
-            dest = agents_dir / f"{meta['name']}.md"
-            write(dest, claude_agent(meta, body))
-            if "x-api-key" in dest.read_text():
-                dest.chmod(0o600)
+            write(agents_dir / f"{meta['name']}.md", claude_agent(meta, body))
         else:
             write(agents_dir / f"{meta['name']}.toml", codex_agent(meta, body))
     if target == "codex":

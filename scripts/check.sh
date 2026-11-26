@@ -17,7 +17,7 @@ else
 fi
 
 echo "▸ python compile"
-python3 -m py_compile scripts/render.py core/hooks/*.py
+python3 -m py_compile scripts/*.py core/hooks/*.py
 
 echo "▸ tests"
 python3 -m unittest discover -s tests -q

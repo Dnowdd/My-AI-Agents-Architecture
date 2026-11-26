@@ -61,7 +61,7 @@ flowchart LR
 
 ## Quick start
 
-**Requirements:** `git`, `python3` (3.8+), `node`/`npx`, Linux, macOS, WSL or [Windows via Git Bash](#windows-native), and at least one of [Claude Code](https://docs.claude.com/en/docs/claude-code) or [Codex](https://developers.openai.com/codex). [Obsidian](https://obsidian.md) is optional but recommended.
+**Requirements:** `git`, Python 3.11+, and the CLI for each selected target. Node.js and `npx` enable the npm-based MCP servers and third-party skills. The installer runs on Linux, macOS, WSL and [Windows via Git Bash](#windows-native).
 
 ```bash
 git clone https://github.com/<you>/My-AI-Agents-Architecture.git ~/my-ai-agents
@@ -76,15 +76,15 @@ ${EDITOR:-nano} ~/.config/my-ai-agents/profile.md  # tell the agents who you are
 Then:
 1. Restart Claude Code and/or Codex.
 2. **Codex:** run `/hooks` once and trust the two hooks. Codex only runs hooks you have reviewed, and asks again whenever `hooks.json` changes.
-3. **Atlassian (OAuth), if you use Jira/Confluence:** `/mcp` in Claude Code, `codex mcp login atlassian` for Codex.
+3. **Atlassian (OAuth), if you use Jira/Confluence:** `claude mcp login atlassian` and `codex mcp login atlassian`.
 4. In Obsidian: **Open folder as vault**, then pick the vault folder the installer printed.
 
 > [!TIP]
-> The installer is **idempotent**. Re-running it applies only what changed, such as a new language, a rotated GitHub token or a new agent. When new options are added to `.env.example`, they are appended to your `.env` automatically. `./install.sh --offline` skips MCP servers, skills and plugins and is enough after editing `core/`.
+> The installer is **idempotent**. Re-running it applies only what changed, such as a new language, a rotated GitHub token or a new agent. When new options are added to `.env.example`, they are appended to your `.env` automatically. `./install.sh --offline` writes local configuration, including MCP registrations, and skips third-party skill and plugin downloads.
 
 ### Windows (native)
 
-Run the same installer from **Git Bash** (it ships with [Git for Windows](https://git-scm.com/download/win), which Claude Code on Windows needs anyway). Python 3.8+ is required; Node.js is optional, but without it the npx-based MCP servers (Playwright, shadcn, Magic UI) and the third-party skills are skipped.
+Run the same installer from **Git Bash**, which ships with [Git for Windows](https://git-scm.com/download/win). Python 3.11+ is required.
 
 ```bash
 ./install.sh
@@ -110,7 +110,7 @@ Everything in `core/` works in both tools. Where the tools differ, the renderer 
 | Model per tier | `opus` / `sonnet` / `haiku` | `gpt-6-astra` / `gpt-6.1-sol` / `gpt-6-luna` |
 | Read-only agents | `disallowedTools: Write, Edit, NotebookEdit` | `sandbox_mode = "read-only"` |
 | Scribe writes only to the vault | `tools: Read, Write, Edit, Glob, Grep, Bash` | `workspace-write` sandbox + the vault as a writable root |
-| Hooks | `settings.json` (merged) | `hooks.json` (trust once with `/hooks`) |
+| Hooks | Merged into `settings.json` | Merged into `hooks.json`. Review trust with `/hooks` |
 | `/commit` skill | `/commit` | `$commit` (from `~/.agents/skills`) |
 | Remote DB command | Hook answers **ask**: you approve in the permission prompt | Codex hooks can't ask yet, so the hook **denies**. The agent asks you in chat and, once you approve, re-runs the command prefixed with `DB_GUARD_APPROVED=1` |
 | Agent memory across sessions | Native (`memory: user`) | **Same files**: agents read and update `~/.claude/agent-memory/<agent>/MEMORY.md`. Read-only agents hand updates back and the main agent saves them |
@@ -246,9 +246,8 @@ Edit `core/`, run `./install.sh --offline`, restart the tool, and commit. Hooks 
 | Tune an agent (tier, access, prompt) | `core/agents/<name>.md` |
 | Add an agent | Create `core/agents/<name>.md` in the [format above](#agent-format) |
 | Change models | `CLAUDE_MODEL_*` / `CODEX_MODEL_*` in `.env` |
-| Add a hook | Drop the script in `core/hooks/`, register it in `targets/claude/settings.base.json` and in `codex_hooks()` in `scripts/render.py` |
-| Add an MCP server | Add an `add_mcp` line (Claude Code) and an `add_codex_mcp` line (Codex) in `install.sh` |
-| Give an MCP server to one agent only | Add it to `CLAUDE_AGENT_MCP` in `scripts/render.py` and list it in the agent's `claude_mcp:` frontmatter |
+| Add a hook | Put the script in `core/hooks/` and register it in `targets/claude/settings.base.json` and `codex_hooks()` in `scripts/render.py` |
+| Add a global MCP server | Add its definition to `mcp_defaults()` in `scripts/configure.py` |
 | Check the repo | `scripts/check.sh` (bash -n, shellcheck if installed, render tests); runs in CI on every push |
 | Add a config option | Add it to `.env.example` and read it in `install.sh`, `scripts/render.py` or a hook |
 | Change vault templates | `vault/` (only used when a new vault is created) |
@@ -257,16 +256,16 @@ Edit `core/`, run `./install.sh --offline`, restart the tool, and commit. Hooks 
 
 | Kind | Claude Code | Codex |
 |---|---|---|
-| Rendered (symlinks into `build/`) | `CLAUDE.md`, `agents/` | `AGENTS.md`, `agents/`, `hooks.json` |
-| Symlinks into `core/` | `hooks/`, `skills/commit` | `hooks/`, `~/.agents/skills/commit` |
+| Rendered (symlinks into `build/`) | `CLAUDE.md`, managed files in `agents/` | `AGENTS.md`, managed files in `agents/` |
+| Symlinks into `core/` | Managed scripts in `hooks/` and local skills in `skills/` | Managed scripts in `hooks/` and local skills in `~/.agents/skills/` |
 | Settings | `settings.json` merged: hooks, commit/PR attribution off, `model`, `language` | `config.toml`: `model` (if set), MCP servers, and the vault + agent memory as `writable_roots` |
-| MCP servers | `context7`, `playwright`, `atlassian`, `github` (user scope); `shadcn`, `magicui`, `21st` (if keyed) scoped to the `frontend` agent via `mcpServers` | all of them in `config.toml` (Codex agents can't scope MCP servers) |
+| MCP servers | `context7`, `playwright`, `atlassian`, `shadcn`, `magicui`, plus `github` and `21st` when keys are configured. All use user scope | The same servers in `~/.codex/config.toml` |
 | Skills | `supabase`, `supabase-postgres-best-practices`, `find-skills`, `frontend-design` | same (shared in `~/.agents/skills`) |
 | TypeSafe | `typesafe@typesafe-ai` plugin | `typesafe-ai` skill |
 
 Shared by both: `~/.config/my-ai-agents/` (secrets and profile) and the vault (a new one from the skeleton; an existing vault is never touched).
 
-Anything the installer replaces is moved to `~/.claude/backups/my-ai-agents-<timestamp>/` or `~/.codex/backups/my-ai-agents-<timestamp>/`.
+The installer preserves custom agents, hook entries and MCPs. When upgrading an earlier install, it converts linked `agents/` and `hooks/` directories to regular directories with individual managed links. Conflicting files are backed up under the client's `backups/` directory.
 
 ## Repo layout
 
@@ -285,7 +284,9 @@ my-ai-agents/
 │   └── skills/commit/          # /commit ($commit in Codex)
 ├── targets/claude/
 │   └── settings.base.json      # merged into ~/.claude/settings.json
-├── scripts/render.py           # core/ → build/claude, build/codex
+├── scripts/
+│   ├── render.py              # core/ → build/claude, build/codex
+│   └── configure.py           # merge global hooks, settings and MCP servers
 ├── build/                      # rendered files (git-ignored)
 └── vault/                      # vault skeleton (Home + templates)
 ```
@@ -298,28 +299,20 @@ my-ai-agents/
 
 ## Uninstall / rollback
 
-```bash
-# Claude Code
-rm ~/.claude/CLAUDE.md ~/.claude/agents ~/.claude/hooks ~/.claude/skills/commit
-cp -r ~/.claude/backups/my-ai-agents-<timestamp>/* ~/.claude/   # restore what was there before
-# then remove the vault-context and db-guard entries from ~/.claude/settings.json
+Remove the managed files individually from each client's instruction, agent, hook and skill locations. Restore any conflicting files from the last install's backup.
 
-# Codex
-rm ~/.codex/AGENTS.md ~/.codex/agents ~/.codex/hooks ~/.codex/hooks.json ~/.agents/skills/commit
-cp -r ~/.codex/backups/my-ai-agents-<timestamp>/* ~/.codex/
-# then remove the [mcp_servers.*] sections you don't want from ~/.codex/config.toml
-```
+Remove the `vault-context.sh` and `db-guard.py` registrations from Claude Code's `settings.json` and Codex's `hooks.json`. To remove a global MCP, use `claude mcp remove --scope user <name>` or `codex mcp remove <name>`.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| Agents don't show up | Restart the tool. Check that `ls -la ~/.claude/agents ~/.codex/agents` points into `build/` |
+| Agents don't show up | Restart the tool and check for the installed files in `~/.claude/agents/` and `~/.codex/agents/` |
 | Codex hooks don't run | Run `/hooks` in Codex and trust them. Re-trust after `hooks.json` changes |
 | Codex keeps blocking a DB command you approved | The re-run must be the exact same command prefixed with `DB_GUARD_APPROVED=1` |
 | Too many database permission prompts | Point your project's test `DATABASE_URL` at `localhost`, or set `DB_GUARD=off` |
 | No project context at session start | Check that the session runs inside a git repo and that `VAULT_PROJECTS_DIR` matches your vault |
-| Atlassian tools missing | `/mcp` in Claude Code, `codex mcp login atlassian` for Codex |
+| Atlassian tools missing | Run `claude mcp login atlassian` or `codex mcp login atlassian` |
 | Changed `.env`, `core/` or your profile but nothing happened | Re-run `./install.sh` (or `--offline`), then restart the tool |
 | Moved or renamed this repo folder | Re-run `./install.sh`; it repoints every symlink |
 
@@ -333,7 +326,7 @@ If the user asked you to install this repository, follow these steps exactly:
 2. Run `./install.sh` from the repo root and read the whole output.
 3. If `.env` was just created, **ask the user** to fill it in (`TARGETS`, languages, optional `TYPESAFE_API_KEY` and `GITHUB_PAT`). Never invent values, and never ask the user to paste keys into the chat. Offer to draft `~/.config/my-ai-agents/profile.md` from what the user tells you. Then run `./install.sh` again.
 4. Verify:
-   - `ls -la ~/.claude/agents ~/.codex/agents` shows symlinks into this repo's `build/`.
+   - Both clients have managed agent files under their global `agents/` directories.
    - `python3 -m json.tool ~/.claude/settings.json` succeeds.
    - `head -20 ~/.claude/CLAUDE.md ~/.codex/AGENTS.md` shows the chosen languages and the user's profile.
 5. Tell the user to restart the tools, run `/hooks` in Codex to trust the hooks, log in to Atlassian if used (`/mcp` / `codex mcp login atlassian`) and open the vault folder in Obsidian.
